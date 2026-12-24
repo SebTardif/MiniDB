@@ -619,8 +619,8 @@ class QueryExecutor:
             return
         self._reject_mismatched_compare(
             right_column,
-            _COLUMN_SAMPLE[left_col.type],
             _COLUMN_SAMPLE[right_col.type],
+            _COLUMN_SAMPLE[left_col.type],
         )
 
     def _reject_mismatched_compare(self, column: str, left: Any, right: Any) -> None:

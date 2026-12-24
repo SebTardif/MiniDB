@@ -235,6 +235,21 @@ class TestTypeValidation:
         with pytest.raises(TypeMismatchError):
             db.query('SELECT name FROM users WHERE active = 1')
 
+    def test_join_on_names_the_column_whose_type_was_expected(self):
+        """ON names the joined column and uses that column's type as expected.
+
+        TRUE equals 1 in Python, so these rows would match without the check.
+        """
+        db = MiniDB()
+        db.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, active BOOLEAN)')
+        db.execute('CREATE TABLE kids (id INTEGER PRIMARY KEY)')
+        db.execute('INSERT INTO users (id, active) VALUES (1, TRUE)')
+        db.execute('INSERT INTO kids (id) VALUES (1)')
+        with pytest.raises(TypeMismatchError, match=r"column 'id': expected int, got bool"):
+            db.query('SELECT users.id FROM users JOIN kids ON users.active = kids.id')
+        with pytest.raises(TypeMismatchError, match=r"column 'active': expected bool, got int"):
+            db.query('SELECT kids.id FROM kids JOIN users ON kids.id = users.active')
+
     def test_duplicate_select_alias_is_rejected(self):
         """Two outputs named label do not drop the first value."""
         db = MiniDB()
