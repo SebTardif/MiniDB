@@ -630,11 +630,9 @@ class Parser:
         if self._match(TokenType.CASE):
             return self._parse_case_column()
 
-        # Check for aggregate functions
-        if self._match(TokenType.IDENTIFIER):
-            name = self._current().value.upper()
-            if name in ('COUNT', 'SUM', 'AVG', 'MIN', 'MAX'):
-                return self._parse_aggregate_column()
+        # Same rule as WHERE: count or max is a column unless '(' follows.
+        if self._is_aggregate_call():
+            return self._parse_aggregate_column()
 
         # Check for *
         if self._match(TokenType.STAR):
