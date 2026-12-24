@@ -39,7 +39,11 @@ def _assign_output(
     value: Any,
     qualifier: str | None,
 ) -> None:
-    """Store a projected value. A second column with the same bare name gets a qualifier."""
+    """Store a projected value.
+
+    A qualified collision keeps both cells. Two bare writes of the
+    same name keep the later value.
+    """
     if out_name not in result:
         result[out_name] = value
         written[out_name] = qualifier

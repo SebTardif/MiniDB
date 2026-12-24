@@ -843,7 +843,7 @@ class Parser:
         """Parse a parenthesized clause or a single condition."""
         if self._match(TokenType.LPAREN):
             # Each pair recurses through OR and AND. Past this depth the
-            # call stack raises RecursionError instead of a SQL error.
+            # parser raises SyntaxError_ instead of growing the call stack.
             if self._paren_depth >= 100:
                 token = self.tokens[self.pos]
                 raise SyntaxError_('Parentheses nested more than 100 levels', token.position)
