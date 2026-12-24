@@ -7,6 +7,13 @@ This changelog is updated by
 
 <!-- version list -->
 
+## [1.4.1](https://github.com/SebTardif/MiniDB/compare/v1.4.0...v1.4.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* keep SQL names, snapshots, and HAVING checks consistent ([#74](https://github.com/SebTardif/MiniDB/issues/74)) ([9b43e6d](https://github.com/SebTardif/MiniDB/commit/9b43e6dd28d46f9eec4f5b0767757118ff1b194f))
+
 ## [1.4.0](https://github.com/SebTardif/MiniDB/compare/v1.3.1...v1.4.0) (2026-11-18)
 
 
