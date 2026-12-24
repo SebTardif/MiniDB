@@ -66,7 +66,7 @@ def _deserialize(filepath: str) -> dict[str, Table]:
     # Check version
     version = data.get('version', 'unknown')
     if version != CURRENT_VERSION:
-        raise VersionMismatchError(version, CURRENT_VERSION)
+        raise VersionMismatchError(version, CURRENT_VERSION, filepath)
 
     tables_raw = data.get('tables', {})
     if not isinstance(tables_raw, dict):

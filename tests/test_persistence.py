@@ -181,6 +181,7 @@ class TestPersistence:
             with pytest.raises(VersionMismatchError) as exc_info:
                 MiniDB.load(filepath)
             assert '99.0' in str(exc_info.value)
+            assert filepath in str(exc_info.value)
         finally:
             os.unlink(filepath)
 
