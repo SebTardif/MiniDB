@@ -49,6 +49,8 @@ jobs:
               - 'main.py'
               - '.github/actions/**'
               - '.github/workflows/ci.yml'
+              - 'CHANGELOG.md'
+              - '.release-please-manifest.json'
             workflows:
               - '.github/workflows/**'
               - '.github/actions/**'
@@ -56,6 +58,8 @@ jobs:
               - 'scripts/**'
               - 'lychee.toml'
               - '.github/actionlint.yaml'
+              - '.release-please-manifest.json'
+              - 'release-please-config.json'
 
   lint:
     name: Lint & Format
