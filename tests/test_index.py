@@ -283,3 +283,62 @@ class TestIndexing:
 
         # Note: We can't update the primary key in this implementation
         # but the index is properly maintained for other operations
+
+
+def _count_table_scans(monkeypatch) -> list[int]:
+    """Count Table.scan calls. An index probe must leave the count at zero."""
+    from minidb_sql.table import Table
+
+    calls = [0]
+    original = Table.scan
+
+    def counting(self):
+        calls[0] += 1
+        return original(self)
+
+    monkeypatch.setattr(Table, 'scan', counting)
+    return calls
+
+
+class TestUpdateDeleteIndexProbe:
+    """UPDATE and DELETE reuse the SELECT index probe."""
+
+    def _users(self) -> MiniDB:
+        db = MiniDB()
+        db.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, name STRING)')
+        db.execute("INSERT INTO users (id, name) VALUES (1, 'Alice')")
+        db.execute("INSERT INTO users (id, name) VALUES (2, 'Bob')")
+        return db
+
+    def test_update_primary_key_equality_does_not_scan(self, monkeypatch):
+        """WHERE id = 1 updates that row without table.scan()."""
+        db = self._users()
+        scans = _count_table_scans(monkeypatch)
+
+        affected = db.execute("UPDATE users SET name = 'Alicia' WHERE id = 1")
+
+        assert scans[0] == 0
+        assert affected == 1
+        assert db.query('SELECT name FROM users ORDER BY id') == [{'name': 'Alicia'}, {'name': 'Bob'}]
+
+    def test_delete_primary_key_equality_does_not_scan(self, monkeypatch):
+        """WHERE id = 1 deletes that row without table.scan()."""
+        db = self._users()
+        scans = _count_table_scans(monkeypatch)
+
+        affected = db.execute('DELETE FROM users WHERE id = 1')
+
+        assert scans[0] == 0
+        assert affected == 1
+        assert db.query('SELECT id FROM users ORDER BY id') == [{'id': 2}]
+
+    def test_update_unindexed_string_column_still_scans(self, monkeypatch):
+        """A column with no index still scans, and only the match changes."""
+        db = self._users()
+        scans = _count_table_scans(monkeypatch)
+
+        affected = db.execute("UPDATE users SET name = 'Zed' WHERE name = 'Alice'")
+
+        assert scans[0] != 0
+        assert affected == 1
+        assert db.query('SELECT name FROM users ORDER BY id') == [{'name': 'Zed'}, {'name': 'Bob'}]

@@ -204,33 +204,42 @@ class QueryExecutor:
         """Execute a table scan with optional WHERE filtering."""
         known_tables = self._known_tables(query)
         self._reject_bool_literal_where(query.where, known_tables)
+        return self._rows_for_where(table, query.where, known_tables)
+
+    def _rows_for_where(
+        self,
+        table: Table,
+        where: WhereClause | None,
+        known_tables: set[str],
+    ) -> list[tuple[int, Row]]:
+        """Rows matching where. An indexed comparison does not call table.scan()."""
         planner = QueryPlanner(table)
-        plan = planner.plan_select(query)
+        plan = planner.plan_where(where)
         rows: list[tuple[int, Row]] = []
         used_index = False
 
         # Only an operator this scan can apply may probe the index.
         # A leading LIKE, IN, or != must not hide a later comparison.
-        if plan.scan_type == ScanType.INDEX_SCAN and plan.index_column is not None and query.where is not None:
+        if plan.scan_type == ScanType.INDEX_SCAN and plan.index_column is not None and where is not None:
             index = table.get_index(plan.index_column)
-            condition = self._find_index_condition(query.where, plan.index_column, ('=',))
+            condition = self._find_index_condition(where, plan.index_column, ('=',))
             if index is not None and condition is not None:
                 used_index = True
                 rows.extend(table.rows_for_ids(index.lookup(condition.value)))
-        elif plan.scan_type == ScanType.INDEX_RANGE_SCAN and plan.index_column is not None and query.where is not None:
+        elif plan.scan_type == ScanType.INDEX_RANGE_SCAN and plan.index_column is not None and where is not None:
             index = table.get_index(plan.index_column)
-            condition = self._find_index_condition(query.where, plan.index_column, ('<', '<=', '>', '>='))
+            condition = self._find_index_condition(where, plan.index_column, ('<', '<=', '>', '>='))
             if index is not None and condition is not None:
                 used_index = True
                 rows.extend(table.rows_for_ids(index.range_lookup(condition.operator, condition.value)))
 
         if not used_index:
             for row_id, row in table.scan():
-                if query.where and not self._evaluate_where(row, query.where, known_tables):
+                if where and not self._evaluate_where(row, where, known_tables):
                     continue
                 rows.append((row_id, row))
-        elif query.where:
-            rows = [(rid, row) for rid, row in rows if self._evaluate_where(row, query.where, known_tables)]
+        elif where:
+            rows = [(rid, row) for rid, row in rows if self._evaluate_where(row, where, known_tables)]
 
         return rows
 
@@ -1283,15 +1292,11 @@ class QueryExecutor:
                 raise ColumnNotFoundError(col, query.table)
             validated_updates[col] = column.validate(value)
 
-        # Find matching rows
+        # Name and boolean checks run before an index miss can skip them.
         known_tables = {query.table}
         self._reject_unknown_where(query.where, known_tables, query.table)
         self._reject_bool_literal_where(query.where, known_tables)
-        row_ids = set()
-        for row_id, row in table.scan():
-            if query.where and not self._evaluate_where(row, query.where, known_tables):
-                continue
-            row_ids.add(row_id)
+        row_ids = {row_id for row_id, _row in self._rows_for_where(table, query.where, known_tables)}
 
         # Update rows
         return table.update_rows(row_ids, validated_updates)
@@ -1303,15 +1308,11 @@ class QueryExecutor:
 
         table = self.tables[query.table]
 
-        # Find matching rows
+        # Name and boolean checks run before an index miss can skip them.
         known_tables = {query.table}
         self._reject_unknown_where(query.where, known_tables, query.table)
         self._reject_bool_literal_where(query.where, known_tables)
-        row_ids = set()
-        for row_id, row in table.scan():
-            if query.where and not self._evaluate_where(row, query.where, known_tables):
-                continue
-            row_ids.add(row_id)
+        row_ids = {row_id for row_id, _row in self._rows_for_where(table, query.where, known_tables)}
 
         # Delete rows
         return table.delete_rows(row_ids)

@@ -56,14 +56,18 @@ class QueryPlanner:
         Returns:
             A QueryPlan with the chosen execution strategy
         """
+        return self.plan_where(query.where)
+
+    def plan_where(self, where: WhereClause | None) -> QueryPlan:
+        """Choose a scan for a WHERE clause. SELECT, UPDATE, and DELETE share it."""
         total_rows = self.table.row_count
 
         # No WHERE clause - must do table scan
-        if not query.where:
+        if not where:
             return QueryPlan(scan_type=ScanType.TABLE_SCAN, estimated_rows=total_rows)
 
         # Check if we can use an index
-        index_condition = self._find_index_condition(query.where)
+        index_condition = self._find_index_condition(where)
 
         if index_condition:
             column, operator, value = index_condition
