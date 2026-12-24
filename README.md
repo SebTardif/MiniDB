@@ -51,8 +51,8 @@ from minidb_sql import MiniDB
 an affected-row count for UPDATE and DELETE, or None for CREATE, DROP, BEGIN,
 COMMIT, and ROLLBACK.
 Empty, whitespace-only, comment-only, and semicolon-only input raises
-`SyntaxError_` with message `Empty statement`. `SyntaxError_` is a `MiniDBError`,
-not the builtin `SyntaxError`.
+`SyntaxError_` with message `Syntax error: Empty statement at position N`.
+`SyntaxError_` is a `MiniDBError`, not the builtin `SyntaxError`.
 `query()` is SELECT-only and returns rows. A non-SELECT passed to `query()`
 raises `MiniDBError` before it changes a row or opens a transaction. Use
 `execute()` for INSERT, UPDATE, DELETE, CREATE, DROP, and BEGIN.

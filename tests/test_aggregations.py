@@ -240,6 +240,22 @@ class TestAggregations:
         assert results[0]['category'] == 'B'
         assert results[0]['SUM(quantity)'] == 47
 
+    def test_having_qualified_sum(self):
+        """HAVING SUM(orders.quantity) reads the grouped aggregate label."""
+        db = MiniDB()
+        db.execute('CREATE TABLE orders (id INTEGER, quantity INTEGER)')
+        db.execute('INSERT INTO orders (id, quantity) VALUES (1, 3)')
+        db.execute('INSERT INTO orders (id, quantity) VALUES (1, 4)')
+
+        kept = db.query('SELECT id, SUM(orders.quantity) FROM orders GROUP BY id HAVING SUM(orders.quantity) > 1')
+        assert kept == [{'id': 1, 'SUM(orders.quantity)': 7}]
+
+        dropped = db.query('SELECT id, SUM(orders.quantity) FROM orders GROUP BY id HAVING SUM(orders.quantity) > 100')
+        assert dropped == []
+
+        bare = db.query('SELECT id, SUM(quantity) FROM orders GROUP BY id HAVING SUM(quantity) > 1')
+        assert bare == [{'id': 1, 'SUM(quantity)': 7}]
+
     def test_group_by_having_alias(self, db):
         """HAVING can filter on a SELECT aggregate alias."""
         results = db.query('SELECT category, COUNT(*) AS n FROM sales GROUP BY category HAVING n > 2')
@@ -380,3 +396,17 @@ class TestAggregations:
         assert rows == [{'room': 1, 'names': 2}, {'room': 2, 'names': 1}]
         with pytest.raises(SyntaxError_):
             db.query('SELECT COUNT(DISTINCT *) FROM kids')
+
+    def test_column_named_count_or_max_is_not_a_function_call(self):
+        """A column may be named count or max. The call still needs parentheses."""
+        db = MiniDB()
+        db.execute('CREATE TABLE t (count INTEGER, max INTEGER)')
+        db.execute('INSERT INTO t (count, max) VALUES (7, 4)')
+        assert db.query('SELECT count FROM t') == [{'count': 7}]
+        assert db.query('SELECT max FROM t') == [{'max': 4}]
+        assert db.query('SELECT t.count FROM t') == [{'count': 7}]
+        assert db.query('SELECT count FROM t WHERE count = 7') == [{'count': 7}]
+        assert db.query('SELECT COUNT(count) FROM t') == [{'COUNT(count)': 1}]
+        assert db.query('SELECT SUM(count) FROM t') == [{'SUM(count)': 7}]
+        assert db.query('SELECT MAX(max) FROM t') == [{'MAX(max)': 4}]
+        assert db.query('SELECT COUNT(*) FROM t') == [{'COUNT(*)': 1}]

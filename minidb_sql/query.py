@@ -39,7 +39,11 @@ def _assign_output(
     value: Any,
     qualifier: str | None,
 ) -> None:
-    """Store a projected value. A second column with the same bare name gets a qualifier."""
+    """Store a projected value.
+
+    A qualified collision keeps both cells. Two bare writes of the
+    same name keep the later value.
+    """
     if out_name not in result:
         result[out_name] = value
         written[out_name] = qualifier
@@ -200,33 +204,42 @@ class QueryExecutor:
         """Execute a table scan with optional WHERE filtering."""
         known_tables = self._known_tables(query)
         self._reject_bool_literal_where(query.where, known_tables)
+        return self._rows_for_where(table, query.where, known_tables)
+
+    def _rows_for_where(
+        self,
+        table: Table,
+        where: WhereClause | None,
+        known_tables: set[str],
+    ) -> list[tuple[int, Row]]:
+        """Rows matching where. An indexed comparison does not call table.scan()."""
         planner = QueryPlanner(table)
-        plan = planner.plan_select(query)
+        plan = planner.plan_where(where)
         rows: list[tuple[int, Row]] = []
         used_index = False
 
         # Only an operator this scan can apply may probe the index.
         # A leading LIKE, IN, or != must not hide a later comparison.
-        if plan.scan_type == ScanType.INDEX_SCAN and plan.index_column is not None and query.where is not None:
+        if plan.scan_type == ScanType.INDEX_SCAN and plan.index_column is not None and where is not None:
             index = table.get_index(plan.index_column)
-            condition = self._find_index_condition(query.where, plan.index_column, ('=',))
+            condition = self._find_index_condition(where, plan.index_column, ('=',))
             if index is not None and condition is not None:
                 used_index = True
                 rows.extend(table.rows_for_ids(index.lookup(condition.value)))
-        elif plan.scan_type == ScanType.INDEX_RANGE_SCAN and plan.index_column is not None and query.where is not None:
+        elif plan.scan_type == ScanType.INDEX_RANGE_SCAN and plan.index_column is not None and where is not None:
             index = table.get_index(plan.index_column)
-            condition = self._find_index_condition(query.where, plan.index_column, ('<', '<=', '>', '>='))
+            condition = self._find_index_condition(where, plan.index_column, ('<', '<=', '>', '>='))
             if index is not None and condition is not None:
                 used_index = True
                 rows.extend(table.rows_for_ids(index.range_lookup(condition.operator, condition.value)))
 
         if not used_index:
             for row_id, row in table.scan():
-                if query.where and not self._evaluate_where(row, query.where, known_tables):
+                if where and not self._evaluate_where(row, where, known_tables):
                     continue
                 rows.append((row_id, row))
-        elif query.where:
-            rows = [(rid, row) for rid, row in rows if self._evaluate_where(row, query.where, known_tables)]
+        elif where:
+            rows = [(rid, row) for rid, row in rows if self._evaluate_where(row, where, known_tables)]
 
         return rows
 
@@ -410,9 +423,10 @@ class QueryExecutor:
             if table is None or not table.schema.has_column(column):
                 raise ColumnNotFoundError(column, table_alias)
             return
-        if not any(
-            (table := self._table_named(name)) is not None and table.schema.has_column(column) for name in known_tables
-        ):
+        owners = self._column_owner_count(column, known_tables)
+        if self._bare_name_is_ambiguous(column, known_tables):
+            raise InvalidQueryError(f"Column '{column}' is ambiguous")
+        if owners == 0:
             raise ColumnNotFoundError(column, fallback_table)
 
     def _reject_unknown_where(self, where: WhereClause | None, known_tables: set[str], fallback_table: str) -> None:
@@ -452,8 +466,11 @@ class QueryExecutor:
         A qualifier that is not a table in this query, or a column that
         table does not have, is missing even when the bare name exists.
         A real qualifier on an unprefixed single-table row still reads
-        the bare value.
+        the bare value. A bare name is ambiguous when those columns
+        share one type. Different types still read the bare cell.
         """
+        if not table_alias and known_tables is not None and self._bare_name_is_ambiguous(column, known_tables):
+            raise InvalidQueryError(f"Column '{column}' is ambiguous")
         if table_alias:
             table = self._table_named(table_alias)
             if known_tables is not None and (
@@ -615,8 +632,8 @@ class QueryExecutor:
             return
         self._reject_mismatched_compare(
             right_column,
-            _COLUMN_SAMPLE[left_col.type],
             _COLUMN_SAMPLE[right_col.type],
+            _COLUMN_SAMPLE[left_col.type],
         )
 
     def _reject_mismatched_compare(self, column: str, left: Any, right: Any) -> None:
@@ -742,6 +759,15 @@ class QueryExecutor:
             1 for name in known if (table := self._table_named(name)) is not None and table.schema.has_column(column)
         )
 
+    def _bare_name_is_ambiguous(self, column: str, known: set[str]) -> bool:
+        # A different type still compares the bare cell.
+        types = [
+            found.type
+            for name in known
+            if (table := self._table_named(name)) is not None and (found := table.schema.get_column(column)) is not None
+        ]
+        return len(types) > 1 and len(set(types)) == 1
+
     def _require_group_column(self, spec: str, known: set[str], query: SelectQuery) -> None:
         if '.' in spec:
             table, column = spec.split('.', 1)
@@ -806,11 +832,15 @@ class QueryExecutor:
                 return True
         return False
 
-    def _select_is_grouped(self, sel: SelectColumn, group_by: list[str]) -> bool:
+    def _select_is_grouped(self, sel: SelectColumn, group_by: list[str], known: set[str] | None = None) -> bool:
         for spec in group_by:
             if '.' in spec:
                 table, column = spec.split('.', 1)
-                if sel.name == column and (sel.table_alias is None or sel.table_alias == table):
+                same_table = sel.table_alias is None or sel.table_alias == table
+                if sel.name == column and same_table:
+                    # GROUP BY a.id names one table. It does not cover a bare id both tables have.
+                    if sel.table_alias is None and known is not None and self._column_owner_count(column, known) > 1:
+                        continue
                     return True
             elif sel.name == spec:
                 return True
@@ -820,7 +850,10 @@ class QueryExecutor:
         for spec in group_by:
             if '.' in spec:
                 table, column = spec.split('.', 1)
-                if sel.name == column and (sel.table_alias is None or sel.table_alias == table):
+                same_table = sel.table_alias is None or sel.table_alias == table
+                if sel.name == column and same_table:
+                    if sel.table_alias is None and self._column_owner_count(column, known) > 1:
+                        continue
                     return self._read_qualified_column(row, column, table, known)
             elif sel.name == spec:
                 return self._group_value(row, spec, known)
@@ -874,7 +907,7 @@ class QueryExecutor:
                     if hidden:
                         raise InvalidQueryError(f'SELECT * with GROUP BY leaves {hidden[0]!r} ungrouped')
                     continue
-                elif not self._select_is_grouped(sel_col, query.group_by):
+                elif not self._select_is_grouped(sel_col, query.group_by, known):
                     if sel_col.table_alias is None and self._column_owner_count(sel_col.name, known) > 1:
                         raise InvalidQueryError(f"Column '{sel_col.name}' is ambiguous")
                     raise InvalidQueryError(f"Column '{sel_col.name}' must appear in GROUP BY or be aggregated")
@@ -1107,6 +1140,8 @@ class QueryExecutor:
                         _assign_output(result, written, out_name, value, None if col.alias else col.table_alias)
                         continue
 
+                    if known_tables is not None and self._bare_name_is_ambiguous(col_name, known_tables):
+                        raise InvalidQueryError(f"Column '{col_name}' is ambiguous")
                     if col_name in row:
                         _assign_output(result, written, out_name, row[col_name], None)
                     else:
@@ -1257,15 +1292,11 @@ class QueryExecutor:
                 raise ColumnNotFoundError(col, query.table)
             validated_updates[col] = column.validate(value)
 
-        # Find matching rows
+        # Name and boolean checks run before an index miss can skip them.
         known_tables = {query.table}
         self._reject_unknown_where(query.where, known_tables, query.table)
         self._reject_bool_literal_where(query.where, known_tables)
-        row_ids = set()
-        for row_id, row in table.scan():
-            if query.where and not self._evaluate_where(row, query.where, known_tables):
-                continue
-            row_ids.add(row_id)
+        row_ids = {row_id for row_id, _row in self._rows_for_where(table, query.where, known_tables)}
 
         # Update rows
         return table.update_rows(row_ids, validated_updates)
@@ -1277,15 +1308,11 @@ class QueryExecutor:
 
         table = self.tables[query.table]
 
-        # Find matching rows
+        # Name and boolean checks run before an index miss can skip them.
         known_tables = {query.table}
         self._reject_unknown_where(query.where, known_tables, query.table)
         self._reject_bool_literal_where(query.where, known_tables)
-        row_ids = set()
-        for row_id, row in table.scan():
-            if query.where and not self._evaluate_where(row, query.where, known_tables):
-                continue
-            row_ids.add(row_id)
+        row_ids = {row_id for row_id, _row in self._rows_for_where(table, query.where, known_tables)}
 
         # Delete rows
         return table.delete_rows(row_ids)

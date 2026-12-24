@@ -265,6 +265,13 @@ class Table:
         else:
             table._row_ids = list(range(len(table._rows)))
 
+        # rows_for_ids keeps one physical row per storage id. A repeated id,
+        # or a next id at or below that max, hides a stored row after load.
+        if len(set(table._row_ids)) != len(table._row_ids):
+            raise ValueError('row_ids must be unique')
+        if table._row_ids and table._next_row_id <= max(table._row_ids):
+            raise ValueError('next_row_id must be greater than every row id')
+
         pk = table.schema.primary_key
         if pk:
             index = table._index_manager.get_index(pk)

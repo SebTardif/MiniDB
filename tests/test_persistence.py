@@ -181,6 +181,7 @@ class TestPersistence:
             with pytest.raises(VersionMismatchError) as exc_info:
                 MiniDB.load(filepath)
             assert '99.0' in str(exc_info.value)
+            assert filepath in str(exc_info.value)
         finally:
             os.unlink(filepath)
 
@@ -438,3 +439,44 @@ class TestPersistence:
         saved['tables']['users']['next_row_id'] = '2'
         with pytest.raises(FileReadError, match='next_row_id'):
             self._load_edited(saved)
+
+    def test_load_rejects_duplicate_row_ids(self):
+        """A repeated storage id is FileReadError. Indexed WHERE would miss that row."""
+        saved = self._saved_users()
+        users = saved['tables']['users']
+        users['rows'].append({'id': 2, 'name': 'Bea'})
+        users['row_ids'].append(users['row_ids'][0])
+        users['next_row_id'] = max(users['row_ids']) + 1
+        with pytest.raises(FileReadError, match='row_ids'):
+            self._load_edited(saved)
+
+    def test_load_rejects_next_row_id_equal_to_an_existing_row_id(self):
+        """next_row_id must not reuse a storage id already in the file."""
+        saved = self._saved_users()
+        users = saved['tables']['users']
+        users['next_row_id'] = users['row_ids'][0]
+        with pytest.raises(FileReadError, match='next_row_id'):
+            self._load_edited(saved)
+
+    def test_load_accepts_row_id_gaps(self):
+        """Gaps stay valid. WHERE on the middle primary key still returns that row."""
+        db = MiniDB()
+        db.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, name STRING)')
+        db.execute("INSERT INTO users (id, name) VALUES (1, 'Ada')")
+        db.execute("INSERT INTO users (id, name) VALUES (2, 'Bea')")
+        db.execute("INSERT INTO users (id, name) VALUES (3, 'Cal')")
+
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False, encoding='utf-8') as handle:
+            filepath = handle.name
+        try:
+            db.save(filepath)
+            with open(filepath, encoding='utf-8') as handle:
+                saved = json.load(handle)
+        finally:
+            os.unlink(filepath)
+
+        users = saved['tables']['users']
+        users['row_ids'] = [0, 2, 5]
+        users['next_row_id'] = 6
+        loaded = self._load_edited(saved)
+        assert loaded.query('SELECT id, name FROM users WHERE id = 2') == [{'id': 2, 'name': 'Bea'}]

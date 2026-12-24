@@ -170,7 +170,11 @@ class FileWriteError(PersistenceError):
 class VersionMismatchError(PersistenceError):
     """Raised when the persistence file version is incompatible."""
 
-    def __init__(self, version: str, expected: str):
+    def __init__(self, version: str, expected: str, filepath: str | None = None):
         self.version = version
         self.expected = expected
-        super().__init__(f'Incompatible persistence file version: {version} (expected {expected})')
+        self.filepath = filepath
+        message = f'Incompatible persistence file version: {version} (expected {expected})'
+        if filepath:
+            message += f' in {filepath}'
+        super().__init__(message)

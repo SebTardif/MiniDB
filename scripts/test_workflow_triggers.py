@@ -73,7 +73,15 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIn("- '.github/actions/**'", block)
         self.assertIn("- '.github/zizmor.yml'", block)
         self.assertIn("- 'lychee.toml'", block)
+        self.assertIn("- '.release-please-manifest.json'", block)
+        self.assertIn("- 'release-please-config.json'", block)
         self.assertNotIn("- 'scripts/test_check_dco.py'", block)
+        code = text.split('\n            code:\n', 1)[1].split('\n            workflows:\n', 1)[0]
+        self.assertIn("- 'CHANGELOG.md'", code)
+        self.assertIn("- '.release-please-manifest.json'", code)
+        self.assertIn("- '.github/requirements/ruff.txt'", code)
+        self.assertIn("- '.github/requirements/typecheck.txt'", code)
+        self.assertIn("- '.github/requirements/test.txt'", code)
 
     def test_ci_gate_requires_workflow_sanity(self) -> None:
         text = (WORKFLOWS / 'ci.yml').read_text(encoding='utf-8')

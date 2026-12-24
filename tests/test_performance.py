@@ -104,6 +104,8 @@ class TestPerformance:
         # Table scan should still complete in reasonable time
         assert elapsed < 10, f'Table scan took {elapsed:.2f} seconds'
         assert len(results) == 100  # 10000 / 100 categories
+        assert all(row['category'] == 50 for row in results)
+        assert {row['id'] for row in results} == set(range(50, 10000, 100))
 
     def test_large_aggregation(self, large_db):
         """Test GROUP BY aggregation on large dataset."""
@@ -122,10 +124,15 @@ class TestPerformance:
 
         # Should have 100 categories
         assert len(results) == 100
+        assert {row['category'] for row in results} == set(range(100))
 
         # Verify aggregation correctness
         for r in results:
             assert r['COUNT(*)'] == 100  # 100 items per category
+            category = r['category']
+            expected_sum = sum(i * 1.5 for i in range(category, 10000, 100))
+            assert r['SUM(value)'] == pytest.approx(expected_sum)
+            assert r['AVG(value)'] == pytest.approx(expected_sum / 100)
 
     def test_large_order_by(self, large_db):
         """Test ORDER BY on large dataset."""
@@ -141,6 +148,7 @@ class TestPerformance:
         # Results should be in descending order
         values = [r['value'] for r in results]
         assert values == sorted(values, reverse=True)
+        assert [row['id'] for row in results] == list(range(9999, 9989, -1))
 
     def test_large_update(self, large_db):
         """Test UPDATE on large dataset."""
@@ -174,6 +182,10 @@ class TestPerformance:
         # Verify deletion
         table = large_db.get_table('large_table')
         assert table.row_count == 9900
+        remaining = large_db.query('SELECT * FROM large_table WHERE category = 99')
+        assert remaining == []
+        kept = large_db.query('SELECT COUNT(*) FROM large_table WHERE category = 0')
+        assert kept[0]['COUNT(*)'] == 100
 
     def test_large_where_with_and(self, large_db):
         """Test WHERE with AND on large dataset."""
@@ -188,6 +200,7 @@ class TestPerformance:
 
         assert elapsed < 5, f'WHERE AND took {elapsed:.2f} seconds'
         assert len(results) == 1000  # 10 categories * 100 items each
+        assert {row['category'] for row in results} == set(range(10, 20))
 
     def test_large_where_with_or(self, large_db):
         """Test WHERE with OR on large dataset."""
@@ -202,6 +215,7 @@ class TestPerformance:
 
         assert elapsed < 5, f'WHERE OR took {elapsed:.2f} seconds'
         assert len(results) == 300  # 3 categories * 100 items each
+        assert {row['category'] for row in results} == {0, 50, 99}
 
     def test_large_count_all(self, large_db):
         """Test COUNT(*) on large dataset."""
