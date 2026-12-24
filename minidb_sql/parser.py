@@ -874,6 +874,8 @@ class Parser:
             agg_col, table_alias, distinct = self._parse_aggregate_argument()
             self._expect(TokenType.RPAREN)
             column = _aggregate_call_label(func, agg_col, table_alias, distinct)
+            # Grouped rows store this label. A table alias would look up a base column.
+            table_alias = None
         elif self._match(TokenType.DOT):
             self._advance()
             table_alias = column

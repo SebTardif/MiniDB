@@ -240,6 +240,22 @@ class TestAggregations:
         assert results[0]['category'] == 'B'
         assert results[0]['SUM(quantity)'] == 47
 
+    def test_having_qualified_sum(self):
+        """HAVING SUM(orders.quantity) reads the grouped aggregate label."""
+        db = MiniDB()
+        db.execute('CREATE TABLE orders (id INTEGER, quantity INTEGER)')
+        db.execute('INSERT INTO orders (id, quantity) VALUES (1, 3)')
+        db.execute('INSERT INTO orders (id, quantity) VALUES (1, 4)')
+
+        kept = db.query('SELECT id, SUM(orders.quantity) FROM orders GROUP BY id HAVING SUM(orders.quantity) > 1')
+        assert kept == [{'id': 1, 'SUM(orders.quantity)': 7}]
+
+        dropped = db.query('SELECT id, SUM(orders.quantity) FROM orders GROUP BY id HAVING SUM(orders.quantity) > 100')
+        assert dropped == []
+
+        bare = db.query('SELECT id, SUM(quantity) FROM orders GROUP BY id HAVING SUM(quantity) > 1')
+        assert bare == [{'id': 1, 'SUM(quantity)': 7}]
+
     def test_group_by_having_alias(self, db):
         """HAVING can filter on a SELECT aggregate alias."""
         results = db.query('SELECT category, COUNT(*) AS n FROM sales GROUP BY category HAVING n > 2')
