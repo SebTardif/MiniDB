@@ -51,6 +51,9 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'CHANGELOG.md'
               - '.release-please-manifest.json'
+              - '.github/requirements/ruff.txt'
+              - '.github/requirements/typecheck.txt'
+              - '.github/requirements/test.txt'
             workflows:
               - '.github/workflows/**'
               - '.github/actions/**'
