@@ -36,7 +36,7 @@ class ReleasePleaseTests(unittest.TestCase):
 
     def test_workflow_uses_one_release_please_pull(self) -> None:
         text = WORKFLOW.read_text(encoding='utf-8')
-        self.assertIn('googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0', text)
+        self.assertIn('googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4', text)
         self.assertIn('config-file: release-please-config.json', text)
         self.assertIn('manifest-file: .release-please-manifest.json', text)
         self.assertIn("needs.release-please.outputs.release_created == 'true'", text)
