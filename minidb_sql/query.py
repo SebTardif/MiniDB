@@ -410,9 +410,10 @@ class QueryExecutor:
             if table is None or not table.schema.has_column(column):
                 raise ColumnNotFoundError(column, table_alias)
             return
-        if not any(
-            (table := self._table_named(name)) is not None and table.schema.has_column(column) for name in known_tables
-        ):
+        owners = self._column_owner_count(column, known_tables)
+        if owners > 1:
+            raise InvalidQueryError(f"Column '{column}' is ambiguous")
+        if owners == 0:
             raise ColumnNotFoundError(column, fallback_table)
 
     def _reject_unknown_where(self, where: WhereClause | None, known_tables: set[str], fallback_table: str) -> None:
@@ -452,8 +453,11 @@ class QueryExecutor:
         A qualifier that is not a table in this query, or a column that
         table does not have, is missing even when the bare name exists.
         A real qualifier on an unprefixed single-table row still reads
-        the bare value.
+        the bare value. A bare name owned by two tables in this query
+        is ambiguous, even though the joined row kept the left value.
         """
+        if not table_alias and known_tables is not None and self._column_owner_count(column, known_tables) > 1:
+            raise InvalidQueryError(f"Column '{column}' is ambiguous")
         if table_alias:
             table = self._table_named(table_alias)
             if known_tables is not None and (
@@ -806,11 +810,15 @@ class QueryExecutor:
                 return True
         return False
 
-    def _select_is_grouped(self, sel: SelectColumn, group_by: list[str]) -> bool:
+    def _select_is_grouped(self, sel: SelectColumn, group_by: list[str], known: set[str] | None = None) -> bool:
         for spec in group_by:
             if '.' in spec:
                 table, column = spec.split('.', 1)
-                if sel.name == column and (sel.table_alias is None or sel.table_alias == table):
+                same_table = sel.table_alias is None or sel.table_alias == table
+                if sel.name == column and same_table:
+                    # GROUP BY a.id names one table. It does not cover a bare id both tables have.
+                    if sel.table_alias is None and known is not None and self._column_owner_count(column, known) > 1:
+                        continue
                     return True
             elif sel.name == spec:
                 return True
@@ -820,7 +828,10 @@ class QueryExecutor:
         for spec in group_by:
             if '.' in spec:
                 table, column = spec.split('.', 1)
-                if sel.name == column and (sel.table_alias is None or sel.table_alias == table):
+                same_table = sel.table_alias is None or sel.table_alias == table
+                if sel.name == column and same_table:
+                    if sel.table_alias is None and self._column_owner_count(column, known) > 1:
+                        continue
                     return self._read_qualified_column(row, column, table, known)
             elif sel.name == spec:
                 return self._group_value(row, spec, known)
@@ -874,7 +885,7 @@ class QueryExecutor:
                     if hidden:
                         raise InvalidQueryError(f'SELECT * with GROUP BY leaves {hidden[0]!r} ungrouped')
                     continue
-                elif not self._select_is_grouped(sel_col, query.group_by):
+                elif not self._select_is_grouped(sel_col, query.group_by, known):
                     if sel_col.table_alias is None and self._column_owner_count(sel_col.name, known) > 1:
                         raise InvalidQueryError(f"Column '{sel_col.name}' is ambiguous")
                     raise InvalidQueryError(f"Column '{sel_col.name}' must appear in GROUP BY or be aggregated")
@@ -1107,6 +1118,9 @@ class QueryExecutor:
                         _assign_output(result, written, out_name, value, None if col.alias else col.table_alias)
                         continue
 
+                    # The joined row keeps the left bare value. Two owners is still ambiguous.
+                    if known_tables is not None and self._column_owner_count(col_name, known_tables) > 1:
+                        raise InvalidQueryError(f"Column '{col_name}' is ambiguous")
                     if col_name in row:
                         _assign_output(result, written, out_name, row[col_name], None)
                     else:

@@ -610,3 +610,29 @@ class TestJoins:
         """CROSS JOIN stays unsupported instead of becoming an alias named CROSS."""
         with pytest.raises(SyntaxError_, match='CROSS'):
             db.query('SELECT users.name FROM users CROSS JOIN orders ON users.id = orders.user_id')
+
+    def test_bare_column_shared_by_both_joined_tables_is_ambiguous(self):
+        """SELECT and WHERE must not keep the left table's copy of a shared name."""
+        db = MiniDB()
+        db.execute('CREATE TABLE a (id INTEGER PRIMARY KEY, n INTEGER)')
+        db.execute('CREATE TABLE b (id INTEGER PRIMARY KEY, n INTEGER, label STRING)')
+        db.execute('INSERT INTO a (id, n) VALUES (1, 5)')
+        db.execute("INSERT INTO b (id, n, label) VALUES (9, 5, 'kept')")
+        with pytest.raises(InvalidQueryError, match="Column 'id' is ambiguous"):
+            db.query('SELECT id FROM a JOIN b ON a.n = b.n')
+        with pytest.raises(InvalidQueryError, match="Column 'id' is ambiguous"):
+            db.query('SELECT b.id FROM a JOIN b ON a.n = b.n WHERE id = 9')
+        assert db.query('SELECT b.id FROM a JOIN b ON a.n = b.n') == [{'id': 9}]
+        assert db.query('SELECT label FROM a JOIN b ON a.n = b.n') == [{'label': 'kept'}]
+
+    def test_select_bare_id_is_not_grouped_by_one_tables_id(self):
+        """GROUP BY a.id does not make a bare id grouped when both tables have id."""
+        db = MiniDB()
+        db.execute('CREATE TABLE a (id INTEGER PRIMARY KEY, n INTEGER)')
+        db.execute('CREATE TABLE b (id INTEGER PRIMARY KEY, n INTEGER)')
+        db.execute('INSERT INTO a (id, n) VALUES (1, 5)')
+        db.execute('INSERT INTO b (id, n) VALUES (9, 5)')
+        with pytest.raises(InvalidQueryError, match="Column 'id' is ambiguous"):
+            db.query('SELECT id FROM a JOIN b ON a.n = b.n GROUP BY a.id')
+        rows = db.query('SELECT a.id FROM a JOIN b ON a.n = b.n GROUP BY a.id')
+        assert [row['id'] for row in rows] == [1]
