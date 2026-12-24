@@ -411,7 +411,7 @@ class QueryExecutor:
                 raise ColumnNotFoundError(column, table_alias)
             return
         owners = self._column_owner_count(column, known_tables)
-        if owners > 1:
+        if self._bare_name_is_ambiguous(column, known_tables):
             raise InvalidQueryError(f"Column '{column}' is ambiguous")
         if owners == 0:
             raise ColumnNotFoundError(column, fallback_table)
@@ -453,10 +453,10 @@ class QueryExecutor:
         A qualifier that is not a table in this query, or a column that
         table does not have, is missing even when the bare name exists.
         A real qualifier on an unprefixed single-table row still reads
-        the bare value. A bare name owned by two tables in this query
-        is ambiguous, even though the joined row kept the left value.
+        the bare value. A bare name is ambiguous when those columns
+        share one type. Different types still read the bare cell.
         """
-        if not table_alias and known_tables is not None and self._column_owner_count(column, known_tables) > 1:
+        if not table_alias and known_tables is not None and self._bare_name_is_ambiguous(column, known_tables):
             raise InvalidQueryError(f"Column '{column}' is ambiguous")
         if table_alias:
             table = self._table_named(table_alias)
@@ -745,6 +745,15 @@ class QueryExecutor:
         return sum(
             1 for name in known if (table := self._table_named(name)) is not None and table.schema.has_column(column)
         )
+
+    def _bare_name_is_ambiguous(self, column: str, known: set[str]) -> bool:
+        # A different type still compares the bare cell.
+        types = [
+            found.type
+            for name in known
+            if (table := self._table_named(name)) is not None and (found := table.schema.get_column(column)) is not None
+        ]
+        return len(types) > 1 and len(set(types)) == 1
 
     def _require_group_column(self, spec: str, known: set[str], query: SelectQuery) -> None:
         if '.' in spec:
@@ -1118,8 +1127,7 @@ class QueryExecutor:
                         _assign_output(result, written, out_name, value, None if col.alias else col.table_alias)
                         continue
 
-                    # The joined row keeps the left bare value. Two owners is still ambiguous.
-                    if known_tables is not None and self._column_owner_count(col_name, known_tables) > 1:
+                    if known_tables is not None and self._bare_name_is_ambiguous(col_name, known_tables):
                         raise InvalidQueryError(f"Column '{col_name}' is ambiguous")
                     if col_name in row:
                         _assign_output(result, written, out_name, row[col_name], None)
